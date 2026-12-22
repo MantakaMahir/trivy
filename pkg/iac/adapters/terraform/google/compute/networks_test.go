@@ -3,6 +3,9 @@ package compute
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/aquasecurity/trivy/internal/testutil"
 	"github.com/aquasecurity/trivy/pkg/iac/adapters/common"
 	"github.com/aquasecurity/trivy/pkg/iac/adapters/terraform/tftestutil"
@@ -209,6 +212,195 @@ func Test_adaptNetworks(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "several firewalls on the same network",
+			terraform: `resource "google_compute_network" "example" {
+  name = "test-network"
+}
+
+resource "google_compute_subnetwork" "example" {
+  name    = "test-subnetwork"
+  network = google_compute_network.example.id
+}
+
+resource "google_compute_firewall" "public" {
+  name          = "public"
+  network       = google_compute_network.example.name
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+resource "google_compute_firewall" "internal" {
+  name          = "internal"
+  network       = google_compute_network.example.id
+  source_ranges = ["10.0.0.0/8"]
+  source_tags   = ["web"]
+  target_tags   = ["db"]
+  allow {
+    protocol = "tcp"
+    ports    = ["5432"]
+  }
+}
+
+resource "google_compute_firewall" "egress" {
+  name               = "egress"
+  network            = google_compute_network.example.self_link
+  direction          = "EGRESS"
+  disabled           = true
+  destination_ranges = ["10.0.0.0/8"]
+  deny {
+    protocol = "all"
+  }
+}
+`,
+			expected: []compute.Network{
+				{
+					Firewall: &compute.Firewall{
+						Name:       iacTypes.StringTest("internal"),
+						SourceTags: []iacTypes.StringValue{iacTypes.StringTest("web")},
+						TargetTags: []iacTypes.StringValue{iacTypes.StringTest("db")},
+						IngressRules: []compute.IngressRule{
+							{
+								FirewallRule: compute.FirewallRule{
+									Enforced: iacTypes.BoolTest(true),
+									IsAllow:  iacTypes.BoolTest(true),
+									Protocol: iacTypes.StringTest("tcp"),
+									Ports: []common.PortRange{
+										{
+											Start: iacTypes.IntTest(5432),
+											End:   iacTypes.IntTest(5432),
+										},
+									},
+								},
+								SourceRanges: []iacTypes.StringValue{
+									iacTypes.StringTest("10.0.0.0/8"),
+								},
+							},
+						},
+					},
+				},
+				{
+					Firewall: &compute.Firewall{
+						Name: iacTypes.StringTest("public"),
+						IngressRules: []compute.IngressRule{
+							{
+								FirewallRule: compute.FirewallRule{
+									Enforced: iacTypes.BoolTest(true),
+									IsAllow:  iacTypes.BoolTest(true),
+									Protocol: iacTypes.StringTest("tcp"),
+									Ports: []common.PortRange{
+										{
+											Start: iacTypes.IntTest(22),
+											End:   iacTypes.IntTest(22),
+										},
+									},
+								},
+								SourceRanges: []iacTypes.StringValue{
+									iacTypes.StringTest("0.0.0.0/0"),
+								},
+							},
+						},
+					},
+				},
+				{
+					Firewall: &compute.Firewall{
+						Name: iacTypes.StringTest("egress"),
+						EgressRules: []compute.EgressRule{
+							{
+								FirewallRule: compute.FirewallRule{
+									Enforced: iacTypes.BoolTest(false),
+									IsAllow:  iacTypes.BoolTest(false),
+									Protocol: iacTypes.StringTest("all"),
+									Ports: []common.PortRange{
+										{
+											End: iacTypes.IntTest(65535),
+										},
+									},
+								},
+								DestinationRanges: []iacTypes.StringValue{
+									iacTypes.StringTest("10.0.0.0/8"),
+								},
+							},
+						},
+					},
+					Subnetworks: []compute.SubNetwork{
+						{
+							Name:    iacTypes.StringTest("test-subnetwork"),
+							Purpose: iacTypes.StringTest("PRIVATE_RFC_1918"),
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "firewalls with count on the same network",
+			terraform: `resource "google_compute_network" "example" {
+  name = "test-network"
+}
+
+resource "google_compute_firewall" "example" {
+  count         = 2
+  name          = "rule-${count.index}"
+  network       = google_compute_network.example.name
+  source_ranges = ["10.0.${count.index}.0/24"]
+  allow {
+    protocol = "tcp"
+    ports    = ["443"]
+  }
+}
+`,
+			expected: []compute.Network{
+				{
+					Firewall: &compute.Firewall{
+						Name: iacTypes.StringTest("rule-1"),
+						IngressRules: []compute.IngressRule{
+							{
+								FirewallRule: compute.FirewallRule{
+									Enforced: iacTypes.BoolTest(true),
+									IsAllow:  iacTypes.BoolTest(true),
+									Protocol: iacTypes.StringTest("tcp"),
+									Ports: []common.PortRange{
+										{
+											Start: iacTypes.IntTest(443),
+											End:   iacTypes.IntTest(443),
+										},
+									},
+								},
+								SourceRanges: []iacTypes.StringValue{
+									iacTypes.StringTest("10.0.1.0/24"),
+								},
+							},
+						},
+					},
+				},
+				{
+					Firewall: &compute.Firewall{
+						Name: iacTypes.StringTest("rule-0"),
+						IngressRules: []compute.IngressRule{
+							{
+								FirewallRule: compute.FirewallRule{
+									Enforced: iacTypes.BoolTest(true),
+									IsAllow:  iacTypes.BoolTest(true),
+									Protocol: iacTypes.StringTest("tcp"),
+									Ports: []common.PortRange{
+										{
+											Start: iacTypes.IntTest(443),
+											End:   iacTypes.IntTest(443),
+										},
+									},
+								},
+								SourceRanges: []iacTypes.StringValue{
+									iacTypes.StringTest("10.0.0.0/24"),
+								},
+							},
+						},
+					},
+				},
+			},
+		},
 	}
 
 	for _, test := range tests {
@@ -218,4 +410,52 @@ func Test_adaptNetworks(t *testing.T) {
 			testutil.AssertDefsecEqual(t, test.expected, adapted)
 		})
 	}
+}
+
+func Test_adaptNetworks_severalFirewallsMetadata(t *testing.T) {
+	src := `resource "google_compute_network" "example" {
+  name = "test-network"
+}
+
+resource "google_compute_firewall" "first" {
+  name    = "first"
+  network = google_compute_network.example.name
+  allow {
+    protocol = "tcp"
+  }
+}
+
+resource "google_compute_firewall" "second" {
+  name    = "second"
+  network = google_compute_network.example.name
+  allow {
+    protocol = "udp"
+  }
+}`
+
+	modules := tftestutil.CreateModulesFromSource(t, src, ".tf")
+	adapted := adaptNetworks(modules)
+	require.Len(t, adapted, 2)
+
+	// the firewall start lines by name
+	expected := map[string]int{
+		"first":  5,
+		"second": 13,
+	}
+	for _, network := range adapted {
+		// every entry points to the network the firewall belongs to
+		assert.True(t, network.Metadata.IsManaged())
+		assert.Equal(t, 1, network.Metadata.Range().GetStartLine())
+		assert.Equal(t, 3, network.Metadata.Range().GetEndLine())
+
+		require.NotNil(t, network.Firewall)
+		startLine, ok := expected[network.Firewall.Name.Value()]
+		require.True(t, ok, "unexpected firewall %q", network.Firewall.Name.Value())
+		delete(expected, network.Firewall.Name.Value())
+
+		assert.Equal(t, startLine, network.Firewall.Metadata.Range().GetStartLine())
+		require.Len(t, network.Firewall.IngressRules, 1)
+		assert.Equal(t, startLine, network.Firewall.IngressRules[0].Metadata.Range().GetStartLine())
+	}
+	assert.Empty(t, expected)
 }

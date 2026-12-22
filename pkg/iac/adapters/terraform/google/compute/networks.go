@@ -81,8 +81,18 @@ func adaptNetworks(modules terraform.Modules) (networks []compute.Network) {
 		if nwAttr.IsNotNil() {
 			if nwblock, err := modules.GetReferencedBlock(nwAttr, firewallBlock); err == nil {
 				if network, ok := networkMap[nwblock.ID()]; ok {
-					network.Firewall = &firewall
-					networkMap[nwblock.ID()] = network
+					if network.Firewall == nil {
+						network.Firewall = &firewall
+						networkMap[nwblock.ID()] = network
+					} else {
+						// A network holds a single firewall, so every further firewall
+						// of the same network gets its own entry. Merging them into one
+						// would mix their source and target tags.
+						networks = append(networks, compute.Network{
+							Metadata: network.Metadata,
+							Firewall: &firewall,
+						})
+					}
 					continue
 				}
 			}
